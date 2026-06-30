@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<title>마석중 교직원 명랑운동회 스코어보드</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Jua&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+  html, body { margin:0; padding:0; background:#FFF8EC; }
+  * { box-sizing: border-box; }
+  select { font-family: 'Noto Sans KR', sans-serif; }
+  .bunting { display:flex; justify-content:center; gap:6px; margin-bottom:4px; }
+  .flag { width:0; height:0; border-left:11px solid transparent; border-right:11px solid transparent; border-top:18px solid var(--c); transform: translateY(-2px); }
+  .tabbtn { transition: all .15s ease; }
+  .tabbtn:hover { transform: translateY(-1px); }
+  .pickrow:hover { background:#FFFBF2; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useMemo, useCallback } = React;
+
+/* ----------------------------- 고정 데이터 ----------------------------- */
+
+const TEAMS = {
+  1: { name: "1팀", color: "#E8546B", soft: "#FBDCE1",
+    members: ["고제철","정고은","안민아","전승하","박용순","박선희","윤지영","김정애","손유미","홍준희","강주영","우희원","임소정","안은하","우강윤","엄주영","이선미","이채연","김영한","서영옥","김효원","장수원","윤지환","박주현","이춘례"] },
+  2: { name: "2팀", color: "#D89A1F", soft: "#FBEAB8",
+    members: ["한송이","문주희","정주희","홍수원","박하영","최옥선","김수영","황인환","김희정","임송미","김민영","김병철","이문석","유민희","김기중","노지윤","박상욱","조윤미","이미선","임하리","이은지","윤석민","최유진","이경환","이남철"] },
+  3: { name: "3팀", color: "#2C8FC9", soft: "#CDE9FA",
+    members: ["오칠근","김정화","김현희","조현정","김용권","정인호","박지선","서민경","정소연","최윤정","이선민","이효정","신인숙","김숙이","강다현","최희선","박태현","김나래","심혜선","황현숙","이은비","황윤기","박찬호","박혜연","문지선","이정훈"] },
+};
+
+const GAMES = [
+  { id: "hoop", name: "훌라우프 통과하기", icon: "🎯",
+    rounds: [ { id:1, label:"1라운드", points:[50,40,30] }, { id:2, label:"2라운드", points:[50,40,30] } ] },
+  { id: "twoLeg", name: "2인 3각", icon: "🤝",
+    rounds: [ { id:1, label:"단일 라운드", points:[100,80,60] } ] },
+  { id: "charades", name: "몸으로 말해요", icon: "🎭",
+    rounds: [ { id:1, label:"단일 라운드", points:[100,80,60] } ] },
+];
+
+const STORAGE_KEY = "maseok-sports-day-scores-v1";
+const RANKS = [1,2,3];
+const MEDAL = { 1:"🥇", 2:"🥈", 3:"🥉" };
+
+function emptyScores() {
+  const s = {};
+  GAMES.forEach(g => { s[g.id] = {}; g.rounds.forEach(r => { s[g.id][r.id] = {1:null,2:null,3:null}; }); });
+  return s;
+}
+function computeRoundEarnings(round, picks) {
+  const earnings = {1:0,2:0,3:0};
+  RANKS.forEach(rank => { const tid = picks[rank]; if (tid) earnings[tid] = (earnings[tid]||0) + round.points[rank-1]; });
+  return earnings;
+}
+function computeTotals(scores) {
+  const totals = {1:0,2:0,3:0};
+  const breakdown = {};
+  GAMES.forEach(g => {
+    breakdown[g.id] = {};
+    g.rounds.forEach(r => {
+      const picks = (scores[g.id] && scores[g.id][r.id]) || {};
+      const earn = computeRoundEarnings(r, picks);
+      breakdown[g.id][r.id] = earn;
+      RANKS.forEach(rank => { totals[rank] += earn[rank] || 0; });
+    });
+  });
+  return { totals, breakdown };
+}
+function hasDuplicate(picks) {
+  const chosen = RANKS.map(r => picks[r]).filter(Boolean);
+  return new Set(chosen).size !== chosen.length;
+}
+function isRoundComplete(picks) {
+  return RANKS.every(r => picks[r]) && !hasDuplicate(picks);
+}
+
+function loadScores() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return { ...emptyScores(), ...JSON.parse(raw) };
+  } catch (e) {}
+  return emptyScores();
+}
+
+function App() {
+  const [tab, setTab] = useState("teams");
+  const [scores, setScores] = useState(loadScores);
+  const [saveState, setSaveState] = useState("saved");
+  const [resetConfirm, setResetConfirm] = useState(false);
+
+  useEffect(() => {
+    setSaveState("saving");
+    const t = setTimeout(() => {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(scores));
+        setSaveState("saved");
+      } catch (e) { setSaveState("error"); }
+    }, 200);
+    return () => clearTimeout(t);
+  }, [scores]);
+
+  const updatePick = useCallback((gameId, roundId, rank, teamId) => {
+    setScores(prev => ({
+      ...prev,
+      [gameId]: { ...prev[gameId], [roundId]: { ...prev[gameId][roundId], [rank]: teamId === "" ? null : Number(teamId) } }
+    }));
+  }, []);
+
+  const { totals, breakdown } = useMemo(() => computeTotals(scores), [scores]);
+
+  const ranking = useMemo(() => {
+    const arr = [1,2,3].map(id => ({ id, score: totals[id] }));
+    arr.sort((a,b) => b.score - a.score);
+    return arr.map((item, idx) => {
+      if (idx > 0 && item.score === arr[idx-1].score) return { ...item, place: arr[idx-1].place };
+      return { ...item, place: idx + 1 };
+    });
+  }, [totals]);
+
+  const handleReset = () => {
+    const fresh = emptyScores();
+    setScores(fresh);
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh)); } catch (e) {}
+    setResetConfirm(false);
+  };
+
+  return (
+    <div style={styles.page}>
+      <div className="bunting">
+        {["#E8546B","#D89A1F","#2C8FC9","#E8546B","#D89A1F","#2C8FC9","#E8546B","#D89A1F","#2C8FC9"].map((c,i)=>(
+          <div key={i} className="flag" style={{"--c":c}} />
+        ))}
+      </div>
+      <header style={styles.header}>
+        <div style={styles.kicker}>MASEOK MIDDLE SCHOOL · 2026</div>
+        <h1 style={styles.title}>마석중 교직원 명랑운동회</h1>
+        <div style={styles.subtitle}>실시간 스코어보드</div>
+      </header>
+
+      <nav style={styles.tabBar}>
+        {[{id:"teams",label:"조 편성"},{id:"games",label:"게임 진행"},{id:"scores",label:"점수 현황"}].map(t => (
+          <button key={t.id} className="tabbtn" onClick={() => setTab(t.id)}
+            style={{...styles.tabBtn, ...(tab===t.id?styles.tabBtnActive:{})}}>{t.label}</button>
+        ))}
+      </nav>
+
+      <main style={styles.main}>
+        {tab === "teams" && <TeamsTab />}
+        {tab === "games" && <GamesTab scores={scores} updatePick={updatePick} breakdown={breakdown} />}
+        {tab === "scores" && <ScoresTab ranking={ranking} totals={totals} breakdown={breakdown}
+          resetConfirm={resetConfirm} setResetConfirm={setResetConfirm} handleReset={handleReset} />}
+      </main>
+
+      <footer style={styles.footer}>
+        {saveState === "saving" && "저장 중…"}
+        {saveState === "saved" && "✓ 이 브라우저에 자동 저장됨 (새로고침해도 점수가 유지됩니다)"}
+        {saveState === "error" && "⚠ 저장에 실패했습니다."}
+      </footer>
+    </div>
+  );
+}
+
+function TeamsTab() {
+  return (
+    <div style={styles.teamsGrid}>
+      {[1,2,3].map(id => {
+        const team = TEAMS[id];
+        return (
+          <div key={id} style={{...styles.teamCard, background: team.soft}}>
+            <div style={{...styles.teamHeader, color: team.color}}>☆ {team.name} ☆</div>
+            <div style={styles.memberList}>
+              {team.members.map(m => <span key={m} style={styles.memberChip}>{m}</span>)}
+            </div>
+            <div style={{...styles.teamCount, color: team.color}}>총 {team.members.length}명</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function GamesTab({ scores, updatePick, breakdown }) {
+  return (
+    <div style={styles.gamesWrap}>
+      {GAMES.map(game => (
+        <section key={game.id} style={styles.gameCard}>
+          <div style={styles.gameTitleRow}>
+            <span style={styles.gameIcon}>{game.icon}</span>
+            <h2 style={styles.gameTitle}>{game.name}</h2>
+          </div>
+          {game.rounds.map(round => {
+            const picks = scores[game.id][round.id];
+            const dup = hasDuplicate(picks);
+            const complete = isRoundComplete(picks);
+            const earn = breakdown[game.id][round.id];
+            return (
+              <div key={round.id} style={styles.roundBox}>
+                <div style={styles.roundLabelRow}>
+                  <span style={styles.roundLabel}>{round.label}</span>
+                  {complete && <span style={styles.roundDone}>✅ 확정</span>}
+                  {dup && <span style={styles.roundWarn}>⚠ 같은 팀이 중복 선택됨</span>}
+                </div>
+                <div style={styles.pickGrid}>
+                  {RANKS.map(rank => (
+                    <div key={rank} className="pickrow" style={styles.pickRow}>
+                      <div style={styles.pickLabel}>
+                        {MEDAL[rank]} {rank}등
+                        <span style={styles.pickPoints}>+{round.points[rank-1]}점</span>
+                      </div>
+                      <select value={picks[rank] ?? ""} onChange={e => updatePick(game.id, round.id, rank, e.target.value)}
+                        style={{...styles.select, borderColor: picks[rank]?TEAMS[picks[rank]].color:"#E2D9C8",
+                          color: picks[rank]?TEAMS[picks[rank]].color:"#998F7D", fontWeight: picks[rank]?700:500}}>
+                        <option value="">미정</option>
+                        {[1,2,3].map(tid => <option key={tid} value={tid}>{TEAMS[tid].name}</option>)}
+                      </select>
+                    </div>
+                  ))}
+                </div>
+                {complete && (
+                  <div style={styles.earnRow}>
+                    {[1,2,3].map(tid => earn[tid] > 0 && (
+                      <span key={tid} style={{...styles.earnChip, background: TEAMS[tid].color}}>{TEAMS[tid].name} +{earn[tid]}</span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function ScoresTab({ ranking, totals, breakdown, resetConfirm, setResetConfirm, handleReset }) {
+  const podiumOrder = [...ranking].sort((a,b) => {
+    const order = {1:1,2:0,3:2};
+    return order[a.place] - order[b.place];
+  });
+  const maxScore = Math.max(1, ...ranking.map(r => r.score));
+
+  return (
+    <div>
+      <div style={styles.podiumWrap}>
+        {podiumOrder.map(r => {
+          const team = TEAMS[r.id];
+          const heightPct = 40 + (r.score / maxScore) * 60;
+          return (
+            <div key={r.id} style={styles.podiumCol}>
+              <div style={styles.podiumMedal}>{MEDAL[r.place] || (r.place + "위")}</div>
+              <div style={styles.podiumScore}>{r.score}점</div>
+              <div style={{...styles.podiumBar, height: Math.max(50, heightPct)+"px", background: team.color}} />
+              <div style={{...styles.podiumName, color: team.color}}>{team.name}</div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div style={styles.tableWrap}>
+        <table style={styles.table}>
+          <thead>
+            <tr>
+              <th style={styles.th}>게임</th>
+              {[1,2,3].map(tid => <th key={tid} style={{...styles.th, color: TEAMS[tid].color}}>{TEAMS[tid].name}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {GAMES.map(g => g.rounds.map(r => (
+              <tr key={g.id+"-"+r.id}>
+                <td style={styles.td}>{g.icon} {g.name}{g.rounds.length>1 ? " · "+r.label : ""}</td>
+                {[1,2,3].map(tid => <td key={tid} style={styles.td}>{breakdown[g.id][r.id][tid] || 0}</td>)}
+              </tr>
+            )))}
+            <tr>
+              <td style={styles.tdTotal}>총점</td>
+              {[1,2,3].map(tid => <td key={tid} style={{...styles.tdTotal, color: TEAMS[tid].color}}>{totals[tid]}</td>)}
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div style={styles.resetWrap}>
+        {!resetConfirm ? (
+          <button style={styles.resetBtn} onClick={() => setResetConfirm(true)}>점수 전체 초기화</button>
+        ) : (
+          <div style={styles.resetConfirmBox}>
+            <span>정말 모든 점수를 초기화할까요? 되돌릴 수 없습니다.</span>
+            <div style={{display:"flex", gap:8}}>
+              <button style={styles.resetBtnDanger} onClick={handleReset}>초기화</button>
+              <button style={styles.resetBtnCancel} onClick={() => setResetConfirm(false)}>취소</button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const styles = {
+  page: { fontFamily: "'Noto Sans KR', sans-serif", background:"#FFF8EC", minHeight:"100vh", padding:"24px 16px 40px", color:"#2B2118" },
+  header: { textAlign:"center", marginBottom:18 },
+  kicker: { fontSize:12, letterSpacing:2, color:"#A8895A", fontWeight:700, marginBottom:4 },
+  title: { fontFamily:"'Jua', sans-serif", fontSize:"clamp(24px, 5vw, 36px)", margin:"0 0 4px", color:"#2B2118" },
+  subtitle: { fontSize:14, color:"#998F7D", fontWeight:500 },
+  tabBar: { display:"flex", justifyContent:"center", gap:8, marginBottom:24, flexWrap:"wrap" },
+  tabBtn: { fontFamily:"'Jua', sans-serif", fontSize:15, padding:"10px 22px", borderRadius:999, border:"2px solid #E2D9C8", background:"#fff", color:"#998F7D", cursor:"pointer" },
+  tabBtnActive: { background:"#2B2118", borderColor:"#2B2118", color:"#FFF8EC" },
+  main: { maxWidth:920, margin:"0 auto" },
+  footer: { textAlign:"center", fontSize:12, color:"#B5A98C", marginTop:28 },
+  teamsGrid: { display:"grid", gridTemplateColumns:"repeat(auto-fit, minmax(220px, 1fr))", gap:16 },
+  teamCard: { borderRadius:20, padding:"18px 16px 14px", minHeight:280 },
+  teamHeader: { fontFamily:"'Jua', sans-serif", fontSize:20, textAlign:"center", marginBottom:12 },
+  memberList: { display:"flex", flexWrap:"wrap", gap:6, justifyContent:"center" },
+  memberChip: { background:"rgba(255,255,255,0.75)", borderRadius:8, padding:"3px 8px", fontSize:13, fontWeight:500 },
+  teamCount: { textAlign:"center", marginTop:14, fontWeight:700, fontSize:13 },
+  gamesWrap: { display:"flex", flexDirection:"column", gap:18 },
+  gameCard: { background:"#fff", borderRadius:18, padding:18, border:"1px solid #F0E6D2", boxShadow:"0 2px 10px rgba(43,33,24,0.04)" },
+  gameTitleRow: { display:"flex", alignItems:"center", gap:8, marginBottom:12 },
+  gameIcon: { fontSize:22 },
+  gameTitle: { fontFamily:"'Jua', sans-serif", fontSize:19, margin:0 },
+  roundBox: { background:"#FFFCF5", borderRadius:14, padding:14, marginBottom:10, border:"1px solid #F3EAD6" },
+  roundLabelRow: { display:"flex", alignItems:"center", gap:10, marginBottom:10 },
+  roundLabel: { fontWeight:700, fontSize:14, color:"#5C5240" },
+  roundDone: { fontSize:12, color:"#2F9E44", fontWeight:700 },
+  roundWarn: { fontSize:12, color:"#E03131", fontWeight:700 },
+  pickGrid: { display:"flex", flexDirection:"column", gap:6 },
+  pickRow: { display:"flex", alignItems:"center", justifyContent:"space-between", gap:10, padding:"4px 6px", borderRadius:8 },
+  pickLabel: { fontSize:14, fontWeight:600, display:"flex", alignItems:"center", gap:6 },
+  pickPoints: { fontSize:12, color:"#B5A98C", fontWeight:600 },
+  select: { padding:"6px 10px", borderRadius:8, border:"2px solid #E2D9C8", fontSize:14, minWidth:100, background:"#fff" },
+  earnRow: { display:"flex", gap:6, marginTop:8, flexWrap:"wrap" },
+  earnChip: { color:"#fff", fontSize:12, fontWeight:700, padding:"3px 9px", borderRadius:999 },
+  podiumWrap: { display:"flex", alignItems:"flex-end", justifyContent:"center", gap:20, margin:"10px 0 30px", minHeight:200 },
+  podiumCol: { display:"flex", flexDirection:"column", alignItems:"center", width:110 },
+  podiumMedal: { fontSize:26, marginBottom:4 },
+  podiumScore: { fontFamily:"'Jua', sans-serif", fontSize:20, marginBottom:8 },
+  podiumBar: { width:78, borderRadius:"10px 10px 0 0" },
+  podiumName: { fontFamily:"'Jua', sans-serif", fontSize:16, marginTop:8 },
+  tableWrap: { overflowX:"auto", marginBottom:20 },
+  table: { width:"100%", borderCollapse:"collapse", background:"#fff", borderRadius:12 },
+  th: { textAlign:"center", padding:"10px 8px", fontSize:13, borderBottom:"2px solid #F0E6D2", fontWeight:800 },
+  td: { textAlign:"center", padding:"9px 8px", fontSize:13, borderBottom:"1px solid #F4EEE0" },
+  tdTotal: { textAlign:"center", padding:"11px 8px", fontSize:15, fontWeight:900, borderTop:"2px solid #2B2118" },
+  resetWrap: { textAlign:"center" },
+  resetBtn: { fontSize:12, color:"#B5A98C", background:"none", border:"1px solid #E2D9C8", borderRadius:999, padding:"6px 14px", cursor:"pointer" },
+  resetConfirmBox: { display:"inline-flex", flexDirection:"column", gap:8, alignItems:"center", background:"#FFF4F4", border:"1px solid #FFC9C9", borderRadius:12, padding:"12px 18px", fontSize:13, color:"#C92A2A" },
+  resetBtnDanger: { background:"#E03131", color:"#fff", border:"none", borderRadius:8, padding:"6px 14px", cursor:"pointer", fontWeight:700 },
+  resetBtnCancel: { background:"#fff", color:"#5C5240", border:"1px solid #E2D9C8", borderRadius:8, padding:"6px 14px", cursor:"pointer" },
+};
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
